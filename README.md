@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
-      - uses: Borewit/dev-dependency-labeler@v1
+      - uses: Borewit/dev-dependency-labeler@v0.1.0
 ```
 
 No checkout is needed.
