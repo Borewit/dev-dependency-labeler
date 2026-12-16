@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GitHubError } from '../src/github.js';
-import { labelPull } from '../src/label.js';
+import { labelOpenPulls, labelPull } from '../src/label.js';
 
 const labels = {
   runtime: { add: ['dependencies'], remove: ['dev-dependencies'] },
@@ -202,4 +202,40 @@ test('a missing label is ignored, other label errors fail', async () => {
   await github.removeLabel(1, 'dev-dependencies');
   statuses.push(403);
   await assert.rejects(github.removeLabel(1, 'dev-dependencies'), /403/);
+});
+
+test('labels every open Dependabot pull request, and goes on after a failure', async () => {
+  const { args, changes, warnings, pr } = fake();
+  const full = { 1: pr, 3: { ...pr, number: 3 } };
+  args.github.listOpenPulls = async () => [
+    { number: 1, user: { login: 'dependabot[bot]' } },
+    { number: 2, user: { login: 'someone' } },
+    { number: 3, user: { login: 'dependabot[bot]' } },
+    { number: 4, user: { login: 'dependabot[bot]' } }
+  ];
+  args.github.getPull = async number => {
+    if (!full[number]) {
+      throw new Error('Not Found');
+    }
+    return full[number];
+  };
+  const results = await labelOpenPulls(args);
+  assert.deepEqual(
+    results.map(({ number, scope, error }) => [number, scope ?? error.message]),
+    [
+      [1, 'development'],
+      [3, 'development'],
+      [4, 'Not Found']
+    ]
+  );
+  // Each pull request gets its own labels; the human pull request #2 is not touched.
+  assert.equal(changes.length, 4);
+  assert.deepEqual(warnings, ['#4: Not Found']);
+});
+
+test('checks the label configuration before labeling open pull requests', async () => {
+  const { args } = fake();
+  args.github.listOpenPulls = async () => assert.fail('must not list pull requests');
+  args.labels = { ...labels, runtime: { add: ['x'], remove: ['X'] } };
+  await assert.rejects(labelOpenPulls(args), /runtime labels both add and remove/);
 });

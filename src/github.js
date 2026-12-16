@@ -47,6 +47,7 @@ export function createGitHub({ token, apiUrl = 'https://api.github.com', owner, 
     listFiles: number => paginate(`/pulls/${number}/files`),
     listCommits: number => paginate(`/pulls/${number}/commits`),
     getPull: number => request('GET', `/pulls/${number}`),
+    listOpenPulls: () => paginate('/pulls?state=open'),
     /** @returns {Promise<string[]>} Paths of all files in the commit's tree */
     async listPaths(ref) {
       const tree = await request('GET', `/git/trees/${encodeURIComponent(ref)}?recursive=1`);

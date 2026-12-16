@@ -44,6 +44,7 @@ function createGitHub({ token, apiUrl = "https://api.github.com", owner, repo, f
     listFiles: (number) => paginate(`/pulls/${number}/files`),
     listCommits: (number) => paginate(`/pulls/${number}/commits`),
     getPull: (number) => request("GET", `/pulls/${number}`),
+    listOpenPulls: () => paginate("/pulls?state=open"),
     /** @returns {Promise<string[]>} Paths of all files in the commit's tree */
     async listPaths(ref) {
       const tree = await request("GET", `/git/trees/${encodeURIComponent(ref)}?recursive=1`);
@@ -248,6 +249,23 @@ async function labelPull({ github, pr, labels, log: log2 }) {
   }
   return scope;
 }
+async function labelOpenPulls({ github, labels, log: log2 }) {
+  checkLabels(labels);
+  const pulls = (await github.listOpenPulls()).filter((pr) => pr.user?.login === dependabot);
+  log2.info(`Open Dependabot pull requests: ${pulls.length}`);
+  const results = [];
+  for (const { number } of pulls) {
+    try {
+      const pr = await github.getPull(number);
+      log2.info(`#${number}: ${pr.title}`);
+      results.push({ number, scope: await labelPull({ github, pr, labels, log: log2 }) });
+    } catch (error) {
+      log2.warning(`#${number}: ${error.message}`);
+      results.push({ number, error });
+    }
+  }
+  return results;
+}
 
 // src/index.js
 function input(name, fallback) {
@@ -266,29 +284,30 @@ var log = {
 };
 try {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-  if (!event.pull_request) {
-    throw new Error("Run this action on a pull_request or pull_request_target event");
-  }
   const [owner, repo] = process.env.GITHUB_REPOSITORY.split("/");
   const github = createGitHub({ token: input("github-token"), apiUrl: process.env.GITHUB_API_URL, owner, repo });
-  const scope = await labelPull({
-    github,
-    pr: event.pull_request,
-    labels: {
-      runtime: {
-        add: labelList("runtime-labels", "dependencies"),
-        remove: labelList("runtime-remove-labels", "dev-dependencies")
-      },
-      development: {
-        add: labelList("development-labels", "dev-dependencies"),
-        remove: labelList("development-remove-labels", "dependencies")
-      }
+  const labels = {
+    runtime: {
+      add: labelList("runtime-labels", "dependencies"),
+      remove: labelList("runtime-remove-labels", "dev-dependencies")
     },
-    log
-  });
-  if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `scope=${scope ?? ""}
+    development: {
+      add: labelList("development-labels", "dev-dependencies"),
+      remove: labelList("development-remove-labels", "dependencies")
+    }
+  };
+  if (event.pull_request) {
+    const scope = await labelPull({ github, pr: event.pull_request, labels, log });
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT, `scope=${scope ?? ""}
 `);
+    }
+  } else {
+    const results = await labelOpenPulls({ github, labels, log });
+    const failed = results.filter((result) => result.error);
+    if (failed.length) {
+      throw new Error(`Failed to label ${failed.map((result) => `#${result.number}`).join(", ")}`);
+    }
   }
 } catch (error) {
   console.log(`::error::${escapeCommand(error.message)}`);

@@ -137,3 +137,28 @@ export async function labelPull({ github, pr, labels, log }) {
   }
   return scope;
 }
+
+/**
+ * Label every open Dependabot pull request, for a run without a pull request such as a manual or scheduled one.
+ * A failure on one pull request does not stop the others.
+ * @param {Omit<Parameters<typeof labelPull>[0], 'pr'>} options
+ * @returns {Promise<{ number: number, scope?: string, error?: Error }[]>}
+ */
+export async function labelOpenPulls({ github, labels, log }) {
+  checkLabels(labels);
+  const pulls = (await github.listOpenPulls()).filter(pr => pr.user?.login === dependabot);
+  log.info(`Open Dependabot pull requests: ${pulls.length}`);
+  const results = [];
+  for (const { number } of pulls) {
+    try {
+      // The list omits fields such as changed_files; read each pull request in full.
+      const pr = await github.getPull(number);
+      log.info(`#${number}: ${pr.title}`);
+      results.push({ number, scope: await labelPull({ github, pr, labels, log }) });
+    } catch (error) {
+      log.warning(`#${number}: ${error.message}`);
+      results.push({ number, error });
+    }
+  }
+  return results;
+}

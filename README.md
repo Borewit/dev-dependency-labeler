@@ -17,26 +17,34 @@ Unlike Dependabot's own `dependency-type`, this also covers transitive and group
 
 ```yaml
 name: Dependabot pull request
-on: pull_request
+on:
+  pull_request:
+  # Run manually to label all open Dependabot pull requests
+  workflow_dispatch:
 
 permissions:
   contents: read
   pull-requests: write
 
-# Label one run at a time, so an older run cannot overwrite the labels of a newer push.
+# Runs for one pull request take turns, so an older run cannot overwrite the labels of a newer push.
+# A manual run is not in those groups; it rechecks each pull request's head just before labeling it.
 concurrency:
-  group: dependabot-labels-${{ github.event.pull_request.number }}
+  group: dependabot-labels-${{ github.event.pull_request.number || 'all' }}
   cancel-in-progress: false
 
 jobs:
   label:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
-      - uses: Borewit/dev-dependency-labeler@v0.1.0
+      - uses: Borewit/dev-dependency-labeler@v0.2.0
 ```
 
 No checkout is needed.
+
+On a pull request event, the action labels that pull request.
+On any other event, such as `workflow_dispatch` or `schedule`, it labels every open Dependabot pull request,
+for example to relabel existing ones after adding the workflow.
 
 ### Inputs
 
@@ -55,9 +63,9 @@ so a failed write cannot leave a label that hides the update from release notes.
 
 ### Outputs
 
-| Output  | Description                                                       |
-| ------- | ----------------------------------------------------------------- |
-| `scope` | `runtime` or `development`; empty if the pull request was skipped |
+| Output  | Description                                                                                           |
+| ------- | ----------------------------------------------------------------------------------------------------- |
+| `scope` | `runtime` or `development`; empty if the pull request was skipped or no pull request was in the event |
 
 ### Release Drafter
 
@@ -91,6 +99,7 @@ The action reads `package.json` files through the GitHub API, as data.
 It never checks out, installs or runs code from the pull request.
 When the pull request has a newer push by the time the labels are written, the run leaves them alone.
 With the `concurrency` group from the example, runs for one pull request do not overlap.
+A manual run can overlap with them, which leaves only the moment between that last check and the label writes.
 
 ## License
 

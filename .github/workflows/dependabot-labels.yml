@@ -1,20 +1,24 @@
 name: Dependabot pull request
-on: pull_request
+on:
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
   pull-requests: write
 
-# Label one run at a time, so an older run cannot overwrite the labels of a newer push.
+# Runs for one pull request take turns, so an older run cannot overwrite the labels of a newer push.
+# A manual run is not in those groups; it rechecks each pull request's head just before labeling it.
 concurrency:
-  group: dependabot-labels-${{ github.event.pull_request.number }}
+  group: dependabot-labels-${{ github.event.pull_request.number || 'all' }}
   cancel-in-progress: false
 
 jobs:
   label:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
+      # On a manual run there is no pull request: check out the default branch.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}

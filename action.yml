@@ -22,7 +22,7 @@ inputs:
     default: dependencies
 outputs:
   scope:
-    description: "`runtime` or `development`; empty if the pull request was skipped"
+    description: "`runtime` or `development`; empty if the pull request was skipped or the event has no pull request"
 runs:
   using: node24
   main: dist/index.js

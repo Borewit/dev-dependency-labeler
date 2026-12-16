@@ -71,3 +71,10 @@ test('lists the files of a tree, and refuses a truncated one', async () => {
   assert.deepEqual(await github.listPaths('abc'), ['package.json']);
   await assert.rejects(github.listPaths('abc'), /too large/);
 });
+
+test('lists open pull requests', async () => {
+  const { requests, fetch } = recorder([{ body: [{ number: 1 }] }]);
+  const github = createGitHub({ token: 't', owner: 'o', repo: 'r', fetch });
+  assert.deepEqual(await github.listOpenPulls(), [{ number: 1 }]);
+  assert.equal(requests[0][1], 'https://api.github.com/repos/o/r/pulls?state=open&per_page=100&page=1');
+});
