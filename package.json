@@ -1,0 +1,30 @@
+{
+  "name": "dev-dependency-labeler",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GitHub Action that labels Dependabot npm, Yarn and pnpm pull requests by whether they change what users of the package install",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --platform=node --target=node24 --format=esm --legal-comments=none --outfile=dist/index.js",
+    "lint": "biome check --error-on-warnings",
+    "lint:fix": "biome check --write",
+    "test": "node --test",
+    "update-biome": "npm install --save-dev --save-exact @biomejs/biome@latest && npx @biomejs/biome migrate --write"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "esbuild": "^0.28.2"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Borewit/dev-dependency-labeler.git"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Borewit",
+    "url": "https://github.com/Borewit"
+  }
+}

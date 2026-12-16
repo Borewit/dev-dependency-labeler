@@ -1,0 +1,28 @@
+name: Dev dependency labeler
+description: Label Dependabot npm, Yarn and pnpm pull requests by whether they change what users of the package install
+author: Borewit
+branding:
+  icon: tag
+  color: blue
+inputs:
+  github-token:
+    description: Token with pull-requests write permission
+    default: ${{ github.token }}
+  runtime-labels:
+    description: Labels to add to an update that changes what users of the package install; comma- or newline-separated
+    default: dependencies
+  runtime-remove-labels:
+    description: Labels to remove from such an update
+    default: dev-dependencies
+  development-labels:
+    description: Labels to add to an update that does not change what users install
+    default: dev-dependencies
+  development-remove-labels:
+    description: Labels to remove from such an update
+    default: dependencies
+outputs:
+  scope:
+    description: "`runtime` or `development`; empty if the pull request was skipped"
+runs:
+  using: node24
+  main: dist/index.js

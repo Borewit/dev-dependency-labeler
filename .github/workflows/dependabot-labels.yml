@@ -1,0 +1,23 @@
+name: Dependabot pull request
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Label one run at a time, so an older run cannot overwrite the labels of a newer push.
+concurrency:
+  group: dependabot-labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      # Runs the action from the base branch, never from the pull request.
+      - uses: ./

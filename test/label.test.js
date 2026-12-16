@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { GitHubError } from '../src/github.js';
+import { labelPull } from '../src/label.js';
+
+const labels = {
+  runtime: { add: ['dependencies'], remove: ['dev-dependencies'] },
+  development: { add: ['dev-dependencies'], remove: ['dependencies'] }
+};
+
+function project(typescript) {
+  return {
+    'package.json': JSON.stringify({
+      name: 'project',
+      dependencies: { runtime: '^1' },
+      devDependencies: { typescript }
+    })
+  };
+}
+
+const message = `Bump typescript from 1.0.0 to 1.0.1
+
+---
+updated-dependencies:
+- dependency-name: typescript
+  dependency-type: direct:development
+...
+`;
+
+function fake({
+  files = ['package-lock.json'],
+  trees = { 'merge-base': project('^1.0.0'), head: project('^1.0.1') },
+  commits = [{ author: { login: 'dependabot[bot]' }, commit: { message } }],
+  currentHead = 'head',
+  removeStatus
+} = {}) {
+  const changes = [];
+  const github = {
+    listFiles: async () => files.map(filename => ({ filename })),
+    listCommits: async () => commits,
+    getPull: async () => ({ head: { sha: currentHead } }),
+    mergeBase: async (base, head) => {
+      assert.deepEqual([base, head], ['base-tip', 'head']);
+      return 'merge-base';
+    },
+    readFile: async (ref, path) => trees[ref]?.[path],
+    listPaths: async ref => Object.keys(trees[ref] ?? {}),
+    addLabels: async (_number, names) => changes.push(['add', ...names]),
+    removeLabel: async (_number, name) => {
+      if (removeStatus) throw new GitHubError('Label error', removeStatus);
+      changes.push(['remove', name]);
+    }
+  };
+  const warnings = [];
+  const log = { info: () => undefined, warning: text => warnings.push(text) };
+  const pr = {
+    number: 1,
+    changed_files: files.length,
+    user: { login: 'dependabot[bot]' },
+    base: { sha: 'base-tip' },
+    head: { sha: 'head', ref: 'dependabot/npm_and_yarn/typescript-1.0.1' }
+  };
+  return { args: { github, pr, labels, log }, changes, warnings, pr };
+}
+
+test('labels a development update and removes the runtime label', async () => {
+  const { args, changes, warnings } = fake();
+  assert.equal(await labelPull(args), 'development');
+  assert.deepEqual(changes, [
+    ['add', 'dev-dependencies'],
+    ['remove', 'dependencies']
+  ]);
+  assert.deepEqual(warnings, []);
+});
+
+test('removes the development label before adding the runtime label', async () => {
+  const { args, changes } = fake({ files: ['package-lock.json', 'src/index.js'] });
+  args.pr.changed_files = 2;
+  assert.equal(await labelPull(args), 'runtime');
+  assert.deepEqual(changes, [
+    ['remove', 'dev-dependencies'],
+    ['add', 'dependencies']
+  ]);
+});
+
+test('accepts Dependabot branch names with another separator or prefix', async () => {
+  for (const ref of ['dependabot-npm_and_yarn-typescript-1.0.1', 'deps/npm_and_yarn/typescript-1.0.1']) {
+    const { args } = fake();
+    args.pr.head.ref = ref;
+    assert.equal(await labelPull(args), 'development');
+  }
+});
+
+test('reads the manifests of all workspaces under a changed lockfile', async () => {
+  const trees = { 'merge-base': project('^1.0.0'), head: project('^1.0.0') };
+  for (const tree of Object.values(trees)) {
+    // The root does not list foo; a workspace does. Manifests inside node_modules are ignored.
+    tree['packages/a/package.json'] = JSON.stringify({ dependencies: { foo: '^1.2.0' } });
+    tree['node_modules/x/package.json'] = JSON.stringify({ dependencies: { typescript: '^1' } });
+  }
+  const { args } = fake({
+    trees,
+    commits: [{ author: { login: 'dependabot[bot]' }, commit: { message: message.replaceAll('typescript', 'foo') } }]
+  });
+  assert.equal(await labelPull(args), 'runtime');
+  const { args: devArgs } = fake({ trees });
+  assert.equal(await labelPull(devArgs), 'development');
+});
+
+test('reads a project in a subdirectory without a root package.json', async () => {
+  const trees = {
+    'merge-base': { 'web/package.json': project('^1.0.0')['package.json'] },
+    head: { 'web/package.json': project('^1.0.1')['package.json'] }
+  };
+  const { args } = fake({ files: ['web/package.json', 'web/package-lock.json'], trees });
+  args.pr.changed_files = 2;
+  assert.equal(await labelPull(args), 'development');
+});
+
+test('labels pnpm updates too', async () => {
+  const { args } = fake({ files: ['package.json', 'pnpm-lock.yaml'] });
+  args.pr.changed_files = 2;
+  assert.equal(await labelPull(args), 'development');
+});
+
+test('rejects a label that one scope both adds and removes', async () => {
+  const { args, changes } = fake();
+  args.labels = { ...labels, development: { add: ['deps'], remove: ['DEPS'] } };
+  await assert.rejects(labelPull(args), /development labels both add and remove "deps"/);
+  assert.deepEqual(changes, []);
+});
+
+test('adds and removes any number of labels per scope', async () => {
+  const custom = {
+    runtime: { add: ['deps', 'runtime'], remove: ['dev', 'chore'] },
+    development: { add: ['dev', 'chore'], remove: [] }
+  };
+  const development = fake();
+  development.args.labels = custom;
+  assert.equal(await labelPull(development.args), 'development');
+  assert.deepEqual(development.changes, [['add', 'dev', 'chore']]);
+  const runtime = fake({ files: ['package-lock.json', 'src/index.js'] });
+  runtime.args.pr.changed_files = 2;
+  runtime.args.labels = custom;
+  assert.equal(await labelPull(runtime.args), 'runtime');
+  assert.deepEqual(runtime.changes, [
+    ['remove', 'dev'],
+    ['remove', 'chore'],
+    ['add', 'deps', 'runtime']
+  ]);
+  const nothing = fake();
+  nothing.args.labels = { ...custom, development: { add: [], remove: [] } };
+  assert.equal(await labelPull(nothing.args), 'development');
+  assert.deepEqual(nothing.changes, []);
+});
+
+test('failures keep the update visible with a warning', async () => {
+  for (const options of [{ trees: {} }, { commits: [{ author: { login: 'someone' }, commit: { message } }] }]) {
+    const { args, changes, warnings } = fake(options);
+    args.pr.changed_files = options.files?.length ?? 1;
+    assert.equal(await labelPull(args), 'runtime');
+    assert.deepEqual(changes, [
+      ['remove', 'dev-dependencies'],
+      ['add', 'dependencies']
+    ]);
+    assert.equal(warnings.length, 1);
+  }
+  const incomplete = fake();
+  incomplete.args.pr.changed_files = 2;
+  assert.equal(await labelPull(incomplete.args), 'runtime');
+  assert.match(incomplete.warnings[0], /Incomplete/);
+});
+
+test('stale runs and other pull requests leave the labels alone', async () => {
+  const stale = fake({ currentHead: 'newer' });
+  assert.equal(await labelPull(stale.args), undefined);
+  assert.deepEqual(stale.changes, []);
+  for (const change of [
+    pr => {
+      pr.user.login = 'someone';
+    },
+    pr => {
+      pr.head.ref = 'dependabot/github_actions/actions/checkout-7';
+    }
+  ]) {
+    const other = fake();
+    change(other.args.pr);
+    assert.equal(await labelPull(other.args), undefined);
+    assert.deepEqual(other.changes, []);
+  }
+});
+
+test('a missing label is ignored, other label errors fail', async () => {
+  const { createGitHub } = await import('../src/github.js');
+  const statuses = [];
+  const fetch = async () => {
+    const status = statuses.shift();
+    return { ok: status < 300, status, statusText: String(status), json: async () => ({}) };
+  };
+  const github = createGitHub({ token: 't', owner: 'o', repo: 'r', fetch });
+  statuses.push(404);
+  await github.removeLabel(1, 'dev-dependencies');
+  statuses.push(403);
+  await assert.rejects(github.removeLabel(1, 'dev-dependencies'), /403/);
+});
