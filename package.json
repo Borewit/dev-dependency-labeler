@@ -1,6 +1,6 @@
 {
   "name": "dev-dependency-labeler",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "GitHub Action that labels Dependabot npm, Yarn and pnpm pull requests by whether they change what users of the package install",
   "type": "module",

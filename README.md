@@ -27,7 +27,6 @@ permissions:
   pull-requests: write
 
 # Runs for one pull request take turns, so an older run cannot overwrite the labels of a newer push.
-# A manual run is not in those groups; it rechecks each pull request's head just before labeling it.
 concurrency:
   group: dependabot-labels-${{ github.event.pull_request.number || 'all' }}
   cancel-in-progress: false
@@ -37,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
-      - uses: Borewit/dev-dependency-labeler@v0.2.0
+      - uses: Borewit/dev-dependency-labeler@v0.2.1
 ```
 
 No checkout is needed.
@@ -97,9 +96,11 @@ Pull requests that are not from Dependabot, or that update another ecosystem suc
 
 The action reads `package.json` files through the GitHub API, as data.
 It never checks out, installs or runs code from the pull request.
-When the pull request has a newer push by the time the labels are written, the run leaves them alone.
-With the `concurrency` group from the example, runs for one pull request do not overlap.
-A manual run can overlap with them, which leaves only the moment between that last check and the label writes.
+A run that finds a newer push before it writes the labels leaves them to the run for that push.
+If the head changes while it writes them, it labels the new head as well, up to 3 times,
+and then falls back to the runtime labels.
+The `concurrency` group from the example keeps the pull request runs for one pull request from overlapping;
+a manual run is in its own group.
 
 ## License
 

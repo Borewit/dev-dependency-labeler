@@ -239,3 +239,56 @@ test('checks the label configuration before labeling open pull requests', async 
   args.labels = { ...labels, runtime: { add: ['x'], remove: ['X'] } };
   await assert.rejects(labelOpenPulls(args), /runtime labels both add and remove/);
 });
+
+test('labels the new head again when the head changes during labeling', async () => {
+  // A newer push moves typescript into the runtime dependencies while this run labels the old head.
+  const trees = {
+    'merge-base': project('^1.0.0'),
+    head: project('^1.0.1'),
+    head2: { 'package.json': JSON.stringify({ name: 'project', dependencies: { typescript: '^1.0.1' } }) }
+  };
+  const { args, changes } = fake({ trees });
+  const heads = ['head', 'head2', 'head2', 'head2'];
+  args.github.getPull = async () => ({ ...args.pr, head: { ...args.pr.head, sha: heads.shift() } });
+  args.github.mergeBase = async () => 'merge-base';
+  assert.equal(await labelPull(args), 'runtime');
+  assert.deepEqual(changes, [
+    ['add', 'dev-dependencies'],
+    ['remove', 'dependencies'],
+    ['remove', 'dev-dependencies'],
+    ['add', 'dependencies']
+  ]);
+});
+
+test('falls back to the runtime labels when the head keeps changing during labeling', async () => {
+  const { args, changes } = fake();
+  // Each check before the writes matches; each read after the writes shows a newer head.
+  const heads = ['head', 'h1', 'h1', 'h2', 'h2', 'h3'];
+  args.github.getPull = async () => ({ ...args.pr, head: { ...args.pr.head, sha: heads.shift() } });
+  args.github.mergeBase = async () => 'merge-base';
+  await assert.rejects(labelPull(args), /kept changing/);
+  // The last write sets the runtime labels.
+  assert.deepEqual(changes.slice(-2), [
+    ['remove', 'dev-dependencies'],
+    ['add', 'dependencies']
+  ]);
+});
+
+test('labels the newest head when the head changes again after a write', async () => {
+  const trees = {
+    'merge-base': project('^1.0.0'),
+    head: project('^1.0.1'),
+    head2: project('^1.0.2'),
+    head3: { 'package.json': JSON.stringify({ name: 'project', dependencies: { typescript: '^1.0.1' } }) }
+  };
+  const { args, changes } = fake({ trees });
+  // Written for head; head2 after the write; head3 before writing head2; then head3 stays.
+  const heads = ['head', 'head2', 'head3', 'head3', 'head3'];
+  args.github.getPull = async () => ({ ...args.pr, head: { ...args.pr.head, sha: heads.shift() } });
+  args.github.mergeBase = async () => 'merge-base';
+  assert.equal(await labelPull(args), 'runtime');
+  assert.deepEqual(changes.slice(-2), [
+    ['remove', 'dev-dependencies'],
+    ['add', 'dependencies']
+  ]);
+});

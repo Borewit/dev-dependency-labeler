@@ -8,7 +8,6 @@ permissions:
   pull-requests: write
 
 # Runs for one pull request take turns, so an older run cannot overwrite the labels of a newer push.
-# A manual run is not in those groups; it rechecks each pull request's head just before labeling it.
 concurrency:
   group: dependabot-labels-${{ github.event.pull_request.number || 'all' }}
   cancel-in-progress: false

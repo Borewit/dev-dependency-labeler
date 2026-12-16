@@ -2,6 +2,8 @@ import { classify } from './classify.js';
 import { dependencyNames } from './dependabot.js';
 
 const dependabot = 'dependabot[bot]';
+/** How often to label again when the head keeps changing during labeling */
+const maxAttempts = 3;
 
 async function readManifest(github, ref, path) {
   const text = await github.readFile(ref, path);
@@ -102,28 +104,57 @@ export async function labelPull({ github, pr, labels, log }) {
     log.info('Not an npm, Yarn or pnpm update; leaving the labels to Dependabot');
     return;
   }
-  let scope = 'runtime';
+  let current = pr;
+  let wrote = false;
+  for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
+    const scope = await classifyScope(github, current, log);
+    const before = await github.getPull(current.number);
+    if (before.head.sha !== current.head.sha) {
+      // Before any write, leave the labels to the run for the newer push. After a write, the labels
+      // written are stale: label the new head.
+      if (!wrote) {
+        log.info('The pull request head changed; leaving the labels to the newer run');
+        return;
+      }
+      current = before;
+      continue;
+    }
+    wrote = true;
+    await writeLabels(github, current.number, scope, labels[scope], log);
+    // A run for a newer head may have finished between the check and the writes, and these
+    // labels may have replaced its labels: then label the current head again.
+    const latest = await github.getPull(current.number);
+    if (latest.head.sha === current.head.sha) {
+      return scope;
+    }
+    log.info('The pull request head changed while labeling; labeling the new head');
+    current = latest;
+  }
+  // The last labels written may be stale: fall back to runtime, which keeps the update in the release notes.
+  await writeLabels(github, pr.number, 'runtime', labels.runtime, log);
+  throw new Error(`The head of #${pr.number} kept changing while labeling; labeled it as a runtime update`);
+}
+
+async function classifyScope(github, pr, log) {
   try {
     const files = (await github.listFiles(pr.number)).map(file => file.filename);
-    scope = await classifyPull(github, pr, files);
+    return await classifyPull(github, pr, files);
   } catch (error) {
     log.warning(`Treating the update as a runtime update: ${error.message}`);
+    return 'runtime';
   }
-  // Ignore stale events so an older run cannot overwrite the classification of a newer head.
-  if ((await github.getPull(pr.number)).head.sha !== pr.head.sha) {
-    log.info('The pull request head changed; leaving the labels to the newer run');
-    return;
-  }
-  const { add, remove } = labels[scope];
+}
+
+async function writeLabels(github, number, scope, { add, remove }, log) {
   log.info(`Scope: ${scope}; adding [${add.join(', ')}], removing [${remove.join(', ')}]`);
   const addLabels = async () => {
     if (add.length) {
-      await github.addLabels(pr.number, add);
+      await github.addLabels(number, add);
     }
   };
   const removeLabels = async () => {
     for (const name of remove) {
-      await github.removeLabel(pr.number, name);
+      await github.removeLabel(number, name);
     }
   };
   // For a runtime update, remove first: if a write fails, the update must not keep a label
@@ -135,7 +166,6 @@ export async function labelPull({ github, pr, labels, log }) {
     await addLabels();
     await removeLabels();
   }
-  return scope;
 }
 
 /**

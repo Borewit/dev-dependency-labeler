@@ -153,6 +153,7 @@ function dependencyNames(message) {
 
 // src/label.js
 var dependabot = "dependabot[bot]";
+var maxAttempts = 3;
 async function readManifest(github, ref, path) {
   const text = await github.readFile(ref, path);
   return text === void 0 ? void 0 : JSON.parse(text);
@@ -217,27 +218,50 @@ async function labelPull({ github, pr, labels, log: log2 }) {
     log2.info("Not an npm, Yarn or pnpm update; leaving the labels to Dependabot");
     return;
   }
-  let scope = "runtime";
+  let current = pr;
+  let wrote = false;
+  for (let attempt = 1; attempt <= maxAttempts; ++attempt) {
+    const scope = await classifyScope(github, current, log2);
+    const before = await github.getPull(current.number);
+    if (before.head.sha !== current.head.sha) {
+      if (!wrote) {
+        log2.info("The pull request head changed; leaving the labels to the newer run");
+        return;
+      }
+      current = before;
+      continue;
+    }
+    wrote = true;
+    await writeLabels(github, current.number, scope, labels[scope], log2);
+    const latest = await github.getPull(current.number);
+    if (latest.head.sha === current.head.sha) {
+      return scope;
+    }
+    log2.info("The pull request head changed while labeling; labeling the new head");
+    current = latest;
+  }
+  await writeLabels(github, pr.number, "runtime", labels.runtime, log2);
+  throw new Error(`The head of #${pr.number} kept changing while labeling; labeled it as a runtime update`);
+}
+async function classifyScope(github, pr, log2) {
   try {
     const files = (await github.listFiles(pr.number)).map((file) => file.filename);
-    scope = await classifyPull(github, pr, files);
+    return await classifyPull(github, pr, files);
   } catch (error) {
     log2.warning(`Treating the update as a runtime update: ${error.message}`);
+    return "runtime";
   }
-  if ((await github.getPull(pr.number)).head.sha !== pr.head.sha) {
-    log2.info("The pull request head changed; leaving the labels to the newer run");
-    return;
-  }
-  const { add, remove } = labels[scope];
+}
+async function writeLabels(github, number, scope, { add, remove }, log2) {
   log2.info(`Scope: ${scope}; adding [${add.join(", ")}], removing [${remove.join(", ")}]`);
   const addLabels = async () => {
     if (add.length) {
-      await github.addLabels(pr.number, add);
+      await github.addLabels(number, add);
     }
   };
   const removeLabels = async () => {
     for (const name of remove) {
-      await github.removeLabel(pr.number, name);
+      await github.removeLabel(number, name);
     }
   };
   if (scope === "runtime") {
@@ -247,7 +271,6 @@ async function labelPull({ github, pr, labels, log: log2 }) {
     await addLabels();
     await removeLabels();
   }
-  return scope;
 }
 async function labelOpenPulls({ github, labels, log: log2 }) {
   checkLabels(labels);
