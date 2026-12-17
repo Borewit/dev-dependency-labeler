@@ -2,7 +2,7 @@
   "name": "dev-dependency-labeler",
   "version": "0.2.1",
   "private": true,
-  "description": "GitHub Action that labels Dependabot npm, Yarn and pnpm pull requests by whether they change what users of the package install",
+  "description": "GitHub Action that labels Dependabot npm, Yarn, pnpm and Gradle pull requests by whether they change what users of the package install",
   "type": "module",
   "scripts": {
     "build": "esbuild src/index.js --bundle --platform=node --target=node24 --format=esm --legal-comments=none --outfile=dist/index.js",

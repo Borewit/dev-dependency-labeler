@@ -292,3 +292,57 @@ test('labels the newest head when the head changes again after a write', async (
     ['add', 'dependencies']
   ]);
 });
+
+function gradleFake(configuration, ref = 'dependabot/gradle/org.example-tool-1.1') {
+  const script = version => ({
+    'build.gradle': `dependencies {\n  ${configuration} 'org.example:tool:${version}'\n}\n`
+  });
+  const result = fake({
+    files: ['build.gradle'],
+    trees: { 'merge-base': script('1.0'), head: script('1.1') },
+    commits: [
+      {
+        author: { login: 'dependabot[bot]' },
+        commit: { message: message.replaceAll('typescript', 'org.example:tool') }
+      }
+    ]
+  });
+  result.args.pr.head.ref = ref;
+  return result;
+}
+
+test('labels a Gradle update', async () => {
+  for (const [configuration, scope] of [
+    ['testImplementation', 'development'],
+    ['implementation', 'runtime']
+  ]) {
+    const { args, warnings } = gradleFake(configuration);
+    assert.equal(await labelPull(args), scope);
+    assert.deepEqual(warnings, []);
+  }
+});
+
+test('labels a Gradle update with an unreadable version catalog as runtime', async () => {
+  const { args, warnings } = gradleFake('testImplementation');
+  const { readFile, listPaths } = args.github;
+  args.github.listPaths = async ref => [...(await listPaths(ref)), 'gradle/libs.versions.toml'];
+  args.github.readFile = async (ref, path) => (path.endsWith('.toml') ? 'a = 1' : readFile(ref, path));
+  assert.equal(await labelPull(args), 'runtime');
+  assert.match(warnings[0], /Unsupported TOML on line 1/);
+});
+
+test('leaves an update of a GitHub Action named gradle alone', async () => {
+  const { args, changes } = gradleFake('implementation', 'dependabot/github_actions/gradle/actions-5');
+  assert.equal(await labelPull(args), undefined);
+  assert.deepEqual(changes, []);
+});
+
+test('reads the build logic of a Gradle update', async () => {
+  const { args } = gradleFake('testImplementation');
+  const { readFile, listPaths } = args.github;
+  const plugin = 'buildSrc/src/main/kotlin/LibraryPlugin.kt';
+  args.github.listPaths = async ref => [...(await listPaths(ref)), plugin];
+  args.github.readFile = async (ref, path) =>
+    path === plugin ? 'add("implementation", "org.example:tool:1")' : readFile(ref, path);
+  assert.equal(await labelPull(args), 'runtime');
+});

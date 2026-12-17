@@ -2,7 +2,7 @@
 
 # Dev dependency labeler
 
-A GitHub Action that labels Dependabot npm, Yarn and pnpm pull requests of a library by whether they change what its users install.
+A GitHub Action that labels Dependabot npm, Yarn, pnpm and Gradle pull requests of a library by whether they change what its users install.
 By default:
 
 - `dependencies`: a runtime update, which changes, or may change, what users of the package install.
@@ -75,6 +75,8 @@ exclude-labels:
 
 ## How it classifies
 
+### npm, Yarn and pnpm
+
 npm does not publish lockfiles, so users of a package install what its `package.json` asks for.
 The runtime fields are `dependencies`, `optionalDependencies`, `peerDependencies`, `peerDependenciesMeta` and the bundled dependencies.
 An update is a runtime update if any of these holds:
@@ -88,13 +90,35 @@ An update is a runtime update if any of these holds:
 Anything else is a development update, including updates of packages that are not listed in `package.json` at all.
 In a workspace, the root `package.json` counts, together with every `package.json` the update changes.
 
+### Gradle
+
+Users of a library get the dependencies of its published configurations, such as `api`, `implementation` and `runtimeOnly`.
+An update is a development update if everything it updates is one of these:
+
+- The Gradle wrapper.
+- A plugin, except those of Kotlin, Compose Multiplatform and Spring Boot, as these decide the version of libraries the package depends on.
+- A library used only in the configurations of test source sets, such as `testImplementation` or `smokeTestRuntimeOnly`,
+  or in `compileOnly`, `annotationProcessor`, or the configuration of a code checker, such as `checkstyle`.
+
+Anything else is a runtime update, including a library in a configuration the action does not know,
+and an update that changes a file other than the build scripts, version catalogs, wrapper and other files of the Gradle build.
+
+All `*.gradle` and `*.gradle.kts` files count, the version catalogs (`*.versions.toml`) they use,
+and the Kotlin, Java and Groovy sources in `buildSrc` and in builds added with `includeBuild`.
+If libraries share a version, in a version catalog, `gradle.properties` or a variable, an update of that version counts for all of them.
+
+A build script is code, which the action reads but does not run: a use it cannot follow counts as a runtime use.
+Each of these files takes an API request, so with hundreds of modules a manual run can reach the rate limit of the token.
+
+### Applications and other updates
+
 The action is meant for libraries. An application that deploys with its lockfile also runs the transitive dependencies of its runtime dependencies.
 
 Pull requests that are not from Dependabot, or that update another ecosystem such as GitHub Actions, are left alone.
 
 ## Security
 
-The action reads `package.json` files through the GitHub API, as data.
+The action reads `package.json` files, Gradle build scripts and version catalogs through the GitHub API, as data.
 It never checks out, installs or runs code from the pull request.
 A run that finds a newer push before it writes the labels leaves them to the run for that push.
 If the head changes while it writes them, it labels the new head as well, up to 3 times,
