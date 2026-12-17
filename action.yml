@@ -1,5 +1,5 @@
 name: Dev dependency labeler
-description: Label Dependabot npm, Yarn and pnpm pull requests by whether they change what users of the package install
+description: Label Dependabot npm, Yarn, pnpm and Gradle pull requests by whether they change what users of the package install
 author: Borewit
 branding:
   icon: tag

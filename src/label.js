@@ -1,9 +1,28 @@
 import { classify } from './classify.js';
 import { dependencyNames } from './dependabot.js';
+import { buildLogicPaths, classifyGradle, isBuildScript, isCatalog, isProperties } from './gradle.js';
 
 const dependabot = 'dependabot[bot]';
 /** How often to label again when the head keeps changing during labeling */
 const maxAttempts = 3;
+/** Gradle files to read at the same time; GitHub limits the number of concurrent requests */
+const maxReads = 10;
+
+/**
+ * The supported ecosystem of a Dependabot branch; the branch name holds it as a segment.
+ * @param {string} ref
+ * @returns {'npm' | 'gradle' | undefined}
+ */
+function ecosystem(ref) {
+  // Only directly after the prefix: an update of an action can have a branch like dependabot/github_actions/gradle/actions-5.
+  if (/^dependabot[-_/]gradle[-_/]/.test(ref)) {
+    return 'gradle';
+  }
+  // Prefix and separator can be configured.
+  if (/(?:^|[-_/])npm_and_yarn[-_/]/.test(ref)) {
+    return 'npm';
+  }
+}
 
 async function readManifest(github, ref, path) {
   const text = await github.readFile(ref, path);
@@ -49,12 +68,18 @@ async function classifyPull(github, pr, files) {
   }
   // Compare from the merge base, matching the pull request diff even when its branch is behind.
   const mergeBase = await github.mergeBase(pr.base.sha, pr.head.sha);
-  const paths = await manifestPaths(github, files, [mergeBase, pr.head.sha]);
+  const names = dependencyNames(commits[0].commit.message);
+  const classifyFiles = ecosystem(pr.head.ref) === 'gradle' ? classifyGradleFiles : classifyNpmFiles;
+  return classifyFiles(github, { mergeBase, head: pr.head.sha, names, files });
+}
+
+async function classifyNpmFiles(github, { mergeBase, head: headRef, names, files }) {
+  const paths = await manifestPaths(github, files, [mergeBase, headRef]);
   const manifests = await Promise.all(
     paths.map(async path => {
       const [base, head] = await Promise.all([
         readManifest(github, mergeBase, path),
-        readManifest(github, pr.head.sha, path)
+        readManifest(github, headRef, path)
       ]);
       return { base, head };
     })
@@ -62,7 +87,34 @@ async function classifyPull(github, pr, files) {
   if (!manifests.some(({ base, head }) => base || head)) {
     throw new Error('No package.json found');
   }
-  return classify({ manifests, dependencyNames: dependencyNames(commits[0].commit.message), files });
+  return classify({ manifests, dependencyNames: names, files });
+}
+
+async function classifyGradleFiles(github, { mergeBase, head: headRef, names, files }) {
+  const paths = await github.listPaths(headRef);
+  // The content at the head, and at the merge base for a file the pull request changes
+  const read = async path => {
+    const head = await github.readFile(headRef, path);
+    if (head === undefined) {
+      throw new Error(`Cannot read ${path}`);
+    }
+    return { path, head, base: files.includes(path) ? await github.readFile(mergeBase, path) : head };
+  };
+  const readAll = async selected => {
+    const contents = [];
+    for (let start = 0; start < selected.length; start += maxReads) {
+      contents.push(...(await Promise.all(selected.slice(start, start + maxReads).map(read))));
+    }
+    return contents;
+  };
+  const scripts = await readAll(paths.filter(isBuildScript));
+  if (!scripts.length) {
+    throw new Error('No Gradle build script found');
+  }
+  scripts.push(...(await readAll(buildLogicPaths(paths, scripts))));
+  const catalogs = await readAll(paths.filter(isCatalog));
+  const properties = await readAll(paths.filter(path => isProperties(path) && files.includes(path)));
+  return classifyGradle({ scripts, catalogs, properties, dependencyNames: names, files });
 }
 
 /**
@@ -85,7 +137,7 @@ function checkLabels(labels) {
 }
 
 /**
- * Label a Dependabot npm, Yarn or pnpm pull request by the scope of its update.
+ * Label a Dependabot npm, Yarn, pnpm or Gradle pull request by the scope of its update.
  * @param {object} options
  * @param {ReturnType<import('./github.js').createGitHub>} options.github
  * @param {object} options.pr The `pull_request` of the event payload
@@ -99,9 +151,8 @@ export async function labelPull({ github, pr, labels, log }) {
     log.info('Not a Dependabot pull request; nothing to do');
     return;
   }
-  // The branch name holds the ecosystem as a segment; prefix and separator can be configured.
-  if (!/(?:^|[-_/])npm_and_yarn[-_/]/.test(pr.head?.ref ?? '')) {
-    log.info('Not an npm, Yarn or pnpm update; leaving the labels to Dependabot');
+  if (!ecosystem(pr.head?.ref ?? '')) {
+    log.info('Not an npm, Yarn, pnpm or Gradle update; leaving the labels to Dependabot');
     return;
   }
   let current = pr;
